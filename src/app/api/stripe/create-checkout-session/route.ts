@@ -209,7 +209,7 @@ export async function POST(request: NextRequest) {
         }
         
         // Calculate the discount that was applied
-        giftCardDiscount = originalAmount - amount
+        giftCardDiscount = Math.round(originalAmount - amount)
         
         console.log(`✅ Gift card validated: ${giftCardCode}, original: ${originalAmount}, final: ${amount}, discount: ${giftCardDiscount}`)
       } catch (error) {
@@ -313,7 +313,7 @@ export async function POST(request: NextRequest) {
         sessionDeposit: sessionDeposit?.toString() || '',
         giftCardCode: giftCardCode || '',
         giftCardDiscount: giftCardDiscount.toString(),
-        originalAmount: amount.toString(),
+        originalAmount: originalAmount.toString(), // Prezzo prima della gift card
         paymentRecipient,
         fbc: fbc || '',
         fbp: fbp || '',

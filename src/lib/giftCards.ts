@@ -123,8 +123,8 @@ export async function validateGiftCardCode(
  */
 export async function applyGiftCard(
   code: string,
-  amountToPay: number, // in cents
-  userId: string,
+  amountToPay: number, // in cents: quota coperta dalla card, non il residuo pagato con altri metodi
+  userId: string | null, // null per gli acquisti guest
   bookingId: string | null,
   supabase: ReturnType<typeof createClient>
 ): Promise<{ success: boolean; discountAmount: number; remainingBalance: number; error?: string }> {

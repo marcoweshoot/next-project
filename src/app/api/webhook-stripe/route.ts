@@ -325,9 +325,7 @@ export async function POST(request: NextRequest) {
           // Check if gift card was applied
           const giftCardCode = session.metadata?.giftCardCode
           const giftCardDiscount = parseInt(session.metadata?.giftCardDiscount || '0')
-          // For deposit payments, originalAmount should be the total deposit amount, not just Stripe
           const sessionDeposit = parseFloat(session.metadata?.sessionDeposit || '0')
-          const originalAmount = sessionDeposit * 100 * quantityValue
           
           // Calculate total amount paid (Stripe payment + gift card discount)
           const totalAmountPaid = session.amount_total + giftCardDiscount
@@ -383,14 +381,15 @@ export async function POST(request: NextRequest) {
           }
           
           // Apply gift card if present
-          if (giftCardCode && giftCardDiscount > 0 && newBooking && bookingUserId) {
+          // Anche per i guest (bookingUserId null): lo sconto è già stato concesso
+          if (giftCardCode && giftCardDiscount > 0 && newBooking) {
             try {
               console.log(`🎁 [WEBHOOK] Applying gift card ${giftCardCode} with discount ${giftCardDiscount}`)
               const { applyGiftCard } = await import('@/lib/giftCards')
               
               const result = await applyGiftCard(
                 giftCardCode,
-                originalAmount,
+                giftCardDiscount, // Lo sconto concesso al checkout, non l'importo pagato su Stripe
                 bookingUserId,
                 newBooking.id,
                 supabase as any
@@ -521,7 +520,6 @@ export async function POST(request: NextRequest) {
           // Check if gift card was applied
           const giftCardCode = session.metadata?.giftCardCode
           const giftCardDiscount = parseInt(session.metadata?.giftCardDiscount || '0')
-          const originalAmount = parseInt(session.metadata?.originalAmount || session.amount_total.toString())
           
           // Calculate total amount paid (Stripe payment + gift card discount)
           const totalAmountPaid = session.amount_total + giftCardDiscount
@@ -572,14 +570,15 @@ export async function POST(request: NextRequest) {
           }
           
           // Apply gift card if present
-          if (giftCardCode && giftCardDiscount > 0 && newBooking && bookingUserId) {
+          // Anche per i guest (bookingUserId null): lo sconto è già stato concesso
+          if (giftCardCode && giftCardDiscount > 0 && newBooking) {
             try {
               console.log(`🎁 [WEBHOOK] Applying gift card ${giftCardCode} with discount ${giftCardDiscount} for full payment`)
               const { applyGiftCard } = await import('@/lib/giftCards')
               
               const result = await applyGiftCard(
                 giftCardCode,
-                originalAmount,
+                giftCardDiscount, // Lo sconto concesso al checkout, non l'importo pagato su Stripe
                 bookingUserId,
                 newBooking.id,
                 supabase as any
@@ -741,7 +740,6 @@ export async function POST(request: NextRequest) {
           // Check if gift card was applied
           const giftCardCode = session.metadata?.giftCardCode
           const giftCardDiscount = parseInt(session.metadata?.giftCardDiscount || '0')
-          const originalAmount = parseInt(session.metadata?.originalAmount || session.amount_total.toString())
 
           // Aggiorna lo status a fully_paid e l'importo pagato (include gift card)
           const newAmountPaid = (existingBooking.amount_paid || 0) + session.amount_total + giftCardDiscount
@@ -767,7 +765,7 @@ export async function POST(request: NextRequest) {
               
               const result = await applyGiftCard(
                 giftCardCode,
-                originalAmount,
+                giftCardDiscount, // Lo sconto concesso al checkout, non l'importo pagato su Stripe
                 bookingUserId,
                 existingBooking.id,
                 supabase as any
