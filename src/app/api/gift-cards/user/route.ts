@@ -20,7 +20,13 @@ export async function GET(request: NextRequest) {
     // Get user's gift cards
     const giftCards = await getUserGiftCards(user.id, supabase as any)
     
-    return NextResponse.json({ giftCards })
+    // Solo i campi mostrati in dashboard: chi ha riscattato la card non deve ricevere
+    // i riferimenti Stripe e l'id di chi l'ha acquistata.
+    return NextResponse.json({
+      giftCards: giftCards.map(({ id, code, amount, remaining_balance, status, created_at, expires_at }) => ({
+        id, code, amount, remaining_balance, status, created_at, expires_at
+      }))
+    })
   } catch (error) {
     console.error('Error fetching user gift cards:', error)
     return NextResponse.json(

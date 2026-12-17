@@ -67,8 +67,7 @@ export function GiftCardRedeem({ onGiftCardAdded }: GiftCardRedeemProps) {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ 
-          giftCardCode: code.trim().toUpperCase(),
-          userId: user.id
+          giftCardCode: code.trim().toUpperCase()
         })
       })
 

@@ -39,10 +39,10 @@ Queste policy **permettono intenzionalmente** l'accesso anonimo per supportare f
 - Usato per: processo di checkout rapido
 
 #### 🎁 `public.gift_cards`
-**Perché è intenzionale:**
-- Policy: "Anyone can view gift card by valid code"
-- Necessario per: redemption delle gift card tramite codice
-- Sicurezza: solo card attive e non scadute sono visibili
+**Non è più intenzionale** (vedi `migrations/0006_lock_gift_cards_reads.sql`):
+- La policy "Anyone can view gift card by valid code" non filtrava per codice: con la chiave anon si potevano elencare tutte le card attive
+- Il riscatto tramite codice passa dalle route server con la service role
+- Ogni utente vede solo le card acquistate o riscattate; `anon` non ha accesso
 
 #### 💳 `public.gift_card_transactions`
 **Perché è intenzionale:**

@@ -1,9 +1,15 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { supabase } from '@/integrations/supabase/client'
+import { createAdminSupabase } from '@/lib/supabase/admin'
 import { validateGiftCardCode } from '@/lib/giftCards'
+import { giftCardLookup } from '@/lib/rateLimit'
 
+// Aperta anche agli ospiti (checkout senza account): chi ha il codice ne vede il saldo.
+// I codici non sono elencabili, perché la lettura passa solo da qui con la service role.
 export async function POST(request: NextRequest) {
   try {
+    const limited = await giftCardLookup.check(request)
+    if (limited) return limited
+
     const { code } = await request.json()
     
     if (!code) {
@@ -13,19 +19,16 @@ export async function POST(request: NextRequest) {
       )
     }
     
-    // Use the imported supabase client
-    
-    // Validate the gift card code
-    const result = await validateGiftCardCode(code, supabase as any)
+    const result = await validateGiftCardCode(String(code), createAdminSupabase() as any)
     
     if (!result.valid) {
+      giftCardLookup.recordFailure(request)
       return NextResponse.json(
         { valid: false, error: result.error },
         { status: 400 }
       )
     }
     
-    // Return gift card details
     return NextResponse.json({
       valid: true,
       giftCard: {
@@ -35,10 +38,10 @@ export async function POST(request: NextRequest) {
       }
     })
   } catch (error) {
+    console.error('Error validating gift card:', error)
     return NextResponse.json(
       { valid: false, error: 'Errore nella validazione del codice' },
       { status: 500 }
     )
   }
 }
-

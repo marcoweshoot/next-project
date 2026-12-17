@@ -27,7 +27,7 @@ Sistema completo di gift card che permette agli utenti di:
 
 3. **API Routes**
    - `src/app/api/gift-cards/validate/route.ts` - Valida codici
-   - `src/app/api/gift-cards/apply/route.ts` - Applica gift card
+   - `src/app/api/gift-cards/associate/route.ts` - Associa una card all'utente della sessione
    - `src/app/api/gift-cards/user/route.ts` - Lista gift card utente
 
 4. **Componenti React**
@@ -332,6 +332,7 @@ Oppure manualmente:
 2. SQL Editor
 3. Copia contenuto di `0002_add_gift_cards_table.sql`
 4. Run
+5. Ripeti con `0006_lock_gift_cards_reads.sql` (ordine di pubblicazione nell'intestazione del file)
 
 ### **2. Environment Variables**
 

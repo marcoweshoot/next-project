@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { createServerClientSupabase } from '@/lib/supabase/server';
+import { createAdminSupabase } from '@/lib/supabase/admin';
 import { stripe } from '@/lib/stripe';
 
 export async function GET(
@@ -26,12 +26,11 @@ export async function GET(
       );
     }
 
-    // Get gift card from database
-    const supabase = await createServerClientSupabase();
-    
-    const { data: giftCard, error } = await supabase
+    // Chi acquista può non avere un account: l'autorizzazione è l'ID della sessione Stripe,
+    // che conosce solo chi ha pagato. Si legge quindi con la service role.
+    const { data: giftCard, error } = await createAdminSupabase()
       .from('gift_cards')
-      .select('*')
+      .select('amount, code, status, created_at, expires_at')
       .eq('stripe_session_id', sessionId)
       .single();
 
@@ -49,7 +48,6 @@ export async function GET(
       status: giftCard.status,
       created_at: giftCard.created_at,
       expires_at: giftCard.expires_at,
-      remaining_balance: giftCard.remaining_balance / 100, // Convert from cents
     };
 
     return NextResponse.json({

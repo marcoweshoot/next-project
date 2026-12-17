@@ -154,6 +154,20 @@ export const checkoutClaimRegistration = {
   recordFailure: (request: NextRequest) => recordRateLimitFailure(request, checkoutClaimRegistrationOptions),
 }
 
+// Condiviso fra le route che cercano una gift card per codice; contano solo i codici rifiutati,
+// così un checkout normale non consuma tentativi.
+const giftCardLookupOptions: RateLimitOptions = {
+  windowMs: 15 * 60 * 1000,
+  maxRequests: 20,
+  message: 'Troppi codici non validi, riprova tra qualche minuto',
+  getKey: (request) => `${getClientIp(request)}:gift-card-lookup`,
+}
+
+export const giftCardLookup = {
+  check: (request: NextRequest) => checkRateLimit(request, giftCardLookupOptions),
+  recordFailure: (request: NextRequest) => recordRateLimitFailure(request, giftCardLookupOptions),
+}
+
 // Predefined rate limits
 export const rateLimits = {
   webhook: rateLimit({

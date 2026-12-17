@@ -1,83 +1,82 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { createClient } from '@supabase/supabase-js'
+import { createServerClientSupabase } from '@/lib/supabase/server'
+import { createAdminSupabase } from '@/lib/supabase/admin'
+import { validateGiftCardCode } from '@/lib/giftCards'
+import { giftCardLookup } from '@/lib/rateLimit'
 
+// Associa la gift card all'utente della sessione. Dopo la registrazione la sessione
+// esiste già nei cookie (signUp la restituisce quando la conferma email è disattivata);
+// senza sessione la card si riscatta dalla dashboard al primo accesso.
 export async function POST(request: NextRequest) {
   try {
-    const { giftCardCode, userId } = await request.json()
-    
-    if (!giftCardCode || !userId) {
+    const supabase = await createServerClientSupabase()
+    const { data: { user } } = await supabase.auth.getUser()
+
+    if (!user) {
       return NextResponse.json(
-        { success: false, error: 'Gift card code and user ID are required' },
+        { success: false, error: 'Non autenticato' },
+        { status: 401 }
+      )
+    }
+
+    const limited = await giftCardLookup.check(request)
+    if (limited) return limited
+
+    const { giftCardCode } = await request.json()
+    
+    if (!giftCardCode) {
+      return NextResponse.json(
+        { success: false, error: 'Codice gift card richiesto' },
         { status: 400 }
       )
     }
     
-    // Use service role for updating gift card
-    const supabase = createClient(
-      process.env.NEXT_PUBLIC_SUPABASE_URL!,
-      process.env.SUPABASE_SERVICE_ROLE_KEY!,
-      {
-        auth: {
-          autoRefreshToken: false,
-          persistSession: false
-        }
-      }
-    )
+    const admin = createAdminSupabase()
+    const { valid, giftCard, error } = await validateGiftCardCode(String(giftCardCode), admin as any)
     
-    // Find the gift card by code
-    const { data: giftCard, error: findError } = await supabase
-      .from('gift_cards')
-      .select('*')
-      .eq('code', giftCardCode)
-      .single()
-    
-    if (findError || !giftCard) {
+    if (!valid || !giftCard) {
+      giftCardLookup.recordFailure(request)
       return NextResponse.json(
-        { success: false, error: 'Gift card not found' },
-        { status: 404 }
-      )
-    }
-    
-    // Check if gift card is already redeemed by a user
-    if (giftCard.redeemed_by_user_id) {
-      return NextResponse.json(
-        { success: false, error: 'Gift card is already redeemed by another user' },
+        { success: false, error },
         { status: 400 }
       )
     }
     
-    // Associate the gift card with the user (set redeemed_by_user_id, not purchaser_user_id)
-    const { error: updateError } = await supabase
+    if (giftCard.redeemed_by_user_id === user.id) {
+      return NextResponse.json({ success: true })
+    }
+    
+    // Il filtro su redeemed_by_user_id impedisce a due richieste simultanee di riscattarla entrambe
+    const { data: updatedRows, error: updateError } = await admin
       .from('gift_cards')
       .update({
-        redeemed_by_user_id: userId,
+        redeemed_by_user_id: user.id,
         updated_at: new Date().toISOString()
       })
       .eq('id', giftCard.id)
+      .is('redeemed_by_user_id', null)
+      .select('id')
     
     if (updateError) {
       console.error('Error associating gift card:', updateError)
       return NextResponse.json(
-        { success: false, error: 'Failed to associate gift card' },
+        { success: false, error: 'Errore nell\'associazione della gift card' },
         { status: 500 }
       )
     }
     
-    return NextResponse.json({
-      success: true,
-      message: 'Gift card associated successfully',
-      giftCard: {
-        code: giftCard.code,
-        amount: giftCard.amount,
-        remaining_balance: giftCard.remaining_balance,
-        expires_at: giftCard.expires_at
-      }
-    })
+    if (!updatedRows?.length) {
+      return NextResponse.json(
+        { success: false, error: 'Gift card già riscattata da un altro utente' },
+        { status: 400 }
+      )
+    }
     
+    return NextResponse.json({ success: true })
   } catch (error) {
     console.error('Error in gift card association:', error)
     return NextResponse.json(
-      { success: false, error: 'Internal server error' },
+      { success: false, error: 'Errore nell\'associazione della gift card' },
       { status: 500 }
     )
   }
