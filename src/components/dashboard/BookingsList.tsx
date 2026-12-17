@@ -287,7 +287,6 @@ export function BookingsList({ userId }: BookingsListProps) {
                   <div className="w-full">
                     <BalancePaymentForm 
                       booking={booking}
-                      onPaymentSuccess={() => window.location.reload()}
                     />
                   </div>
                 )}

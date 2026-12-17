@@ -7,9 +7,6 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { 
   CreditCard, 
-  Euro, 
-  AlertCircle,
-  Loader2,
   CheckCircle
 } from 'lucide-react'
 import { SimpleCheckoutModal } from '@/components/payment/SimpleCheckoutModal'
@@ -29,13 +26,9 @@ interface BalancePaymentFormProps {
     session_end_date?: string
     quantity?: number
   }
-  onPaymentSuccess?: () => void
 }
 
-export function BalancePaymentForm({ booking, onPaymentSuccess }: BalancePaymentFormProps) {
-  const [loading, setLoading] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const [success, setSuccess] = useState<string | null>(null)
+export function BalancePaymentForm({ booking }: BalancePaymentFormProps) {
   const [user, setUser] = useState<{ id: string; email: string } | null>(null)
   const [showPaymentModal, setShowPaymentModal] = useState(false)
   const supabase = createClient()
@@ -60,58 +53,6 @@ export function BalancePaymentForm({ booking, onPaymentSuccess }: BalancePayment
       style: 'currency',
       currency: 'EUR',
     }).format(amount / 100)
-  }
-
-  const handlePaymentSuccess = async () => {
-    try {
-      setLoading(true)
-      setError(null)
-      setSuccess(null)
-
-      // Update booking status to fully_paid
-      const { error: updateError } = await supabase
-        .from('bookings')
-        .update({ 
-          status: 'fully_paid',
-          updated_at: new Date().toISOString()
-        })
-        .eq('id', booking.id)
-
-      if (updateError) throw updateError
-
-      setSuccess('Saldo pagato con successo! La tua prenotazione è ora completamente pagata.')
-      onPaymentSuccess?.()
-      
-      // Refresh page after 2 seconds
-      setTimeout(() => window.location.reload(), 2000)
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Errore nell\'aggiornamento dello stato')
-    } finally {
-      setLoading(false)
-    }
-  }
-
-  const handlePaymentError = (error: string) => {
-    setError(error)
-  }
-
-  if (success) {
-    return (
-      <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2 text-green-600">
-            <CheckCircle className="w-5 h-5" />
-            Pagamento Completato
-          </CardTitle>
-        </CardHeader>
-        <CardContent>
-          <Alert>
-            <CheckCircle className="h-4 w-4" />
-            <AlertDescription>{success}</AlertDescription>
-          </Alert>
-        </CardContent>
-      </Card>
-    )
   }
 
   // If balance is 0 or negative, don't show payment form
@@ -148,13 +89,6 @@ export function BalancePaymentForm({ booking, onPaymentSuccess }: BalancePayment
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
-        {error && (
-          <Alert variant="destructive">
-            <AlertCircle className="h-4 w-4" />
-            <AlertDescription>{error}</AlertDescription>
-          </Alert>
-        )}
-
         {/* Payment Summary */}
         <div className="bg-muted/50 p-4 rounded-lg space-y-2">
           <div className="flex justify-between items-center">

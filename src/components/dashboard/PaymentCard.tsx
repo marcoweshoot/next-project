@@ -281,7 +281,6 @@ export function PaymentCard({ tourId, bookings, tourInfo, isExpanded, onToggle }
                       <div className="w-full">
                         <BalancePaymentForm 
                           booking={booking}
-                          onPaymentSuccess={() => window.location.reload()}
                         />
                       </div>
                     )}
