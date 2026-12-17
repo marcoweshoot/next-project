@@ -7,6 +7,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Loader2, Calendar, Euro, MapPin, User } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
+import { getBookingQuantity, toBookingCents } from '@/lib/bookingAmounts'
 
 interface Session {
   id: string
@@ -36,6 +37,7 @@ interface SessionChangeModalProps {
   currentSessionId: string
   currentTourTitle?: string
   currentSessionDate?: string
+  quantity?: number
   onSessionChanged: (success: boolean, message?: string) => void
 }
 
@@ -46,6 +48,7 @@ export function SessionChangeModal({
   currentSessionId,
   currentTourTitle,
   currentSessionDate,
+  quantity,
   onSessionChanged
 }: SessionChangeModalProps) {
   const [sessions, setSessions] = useState<Session[]>([])
@@ -124,7 +127,9 @@ ${result.message}
 Dettagli finanziari:
 • Importo pagato: €${result.amountPaid?.toFixed(2) || '0.00'}
 • Nuovo totale: €${result.newTotal?.toFixed(2) || '0.00'}
-• Saldo residuo: €${result.remainingBalance?.toFixed(2) || '0.00'}
+• Saldo residuo: €${result.remainingBalance?.toFixed(2) || '0.00'}${
+  result.credit > 0 ? `\n• Credito del cliente: €${result.credit.toFixed(2)}` : ''
+}
 • Nuovo deposito: €${result.newDepositAmount?.toFixed(2) || '0.00'}`
 
       setSuccess(detailMessage)
@@ -155,6 +160,7 @@ Dettagli finanziari:
   }
 
   const selectedSession = sessions.find(s => s.id === selectedSessionId)
+  const participants = getBookingQuantity(quantity)
 
   return (
     <Dialog open={isOpen} onOpenChange={handleClose}>
@@ -232,7 +238,14 @@ Dettagli finanziari:
                   <Euro className="w-4 h-4 text-muted-foreground" />
                   <div>
                     <p className="text-sm font-medium">Prezzo</p>
-                    <p className="text-sm text-muted-foreground">€{selectedSession.price}</p>
+                    <p className="text-sm text-muted-foreground">
+                      €{selectedSession.price} a persona
+                    </p>
+                    {participants > 1 && (
+                      <p className="text-sm text-muted-foreground">
+                        €{(toBookingCents(selectedSession.price, participants) / 100).toFixed(2)} per {participants} partecipanti
+                      </p>
+                    )}
                   </div>
                 </div>
                 
@@ -273,7 +286,7 @@ Dettagli finanziari:
 
           {success && (
             <Alert>
-              <AlertDescription>{success}</AlertDescription>
+              <AlertDescription className="whitespace-pre-line">{success}</AlertDescription>
             </Alert>
           )}
 

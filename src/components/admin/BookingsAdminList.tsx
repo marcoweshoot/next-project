@@ -43,6 +43,7 @@ import { format } from 'date-fns'
 import { it } from 'date-fns/locale'
 import { cn } from '@/lib/utils'
 import { SessionChangeModal } from './SessionChangeModal'
+import { getBalanceDue } from '@/lib/bookingAmounts'
 
 interface Booking {
   id: string
@@ -53,6 +54,7 @@ interface Booking {
   status: 'deposit_paid' | 'fully_paid' | 'refunded'
   deposit_amount: number
   total_amount: number
+  amount_paid?: number
   stripe_payment_intent_id?: string
   stripe_deposit_intent_id?: string
   deposit_due_date?: string
@@ -317,7 +319,7 @@ export function BookingsAdminList() {
       acc.total_revenue += booking.total_amount || 0
       
       if (booking.status === 'deposit_paid') {
-        acc.pending_revenue += (booking.total_amount || 0) - (booking.deposit_amount || 0)
+        acc.pending_revenue += getBalanceDue(booking)
       }
       
       return acc
@@ -415,7 +417,7 @@ export function BookingsAdminList() {
       booking.status,
       (booking.deposit_amount / 100).toFixed(2),
       (booking.total_amount / 100).toFixed(2),
-      ((booking.total_amount - booking.deposit_amount) / 100).toFixed(2)
+      (getBalanceDue(booking) / 100).toFixed(2)
     ])
 
     const csvContent = [
@@ -884,7 +886,7 @@ export function BookingsAdminList() {
                     <div>
                       <p className="text-xs text-muted-foreground">Saldo</p>
                       <p className="font-semibold">
-                        €{((booking.total_amount - booking.deposit_amount) / 100).toFixed(2)}
+                        €{(getBalanceDue(booking) / 100).toFixed(2)}
                       </p>
                     </div>
                   </div>
@@ -1147,6 +1149,7 @@ export function BookingsAdminList() {
           currentSessionId={selectedBooking.session_id}
           currentTourTitle={selectedBooking.tour_title}
           currentSessionDate={selectedBooking.session_date}
+          quantity={selectedBooking.quantity}
           onSessionChanged={handleSessionChanged}
         />
       )}
