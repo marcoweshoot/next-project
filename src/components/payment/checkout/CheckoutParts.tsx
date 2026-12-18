@@ -189,7 +189,8 @@ export const CheckoutOrderRecap = ({
 
   return (
     <p className="text-sm text-muted-foreground pb-4 border-b border-border">
-      {seatsLabel} · {modeLabel} ·{' '}
+      {!isBalancePayment && `${seatsLabel} · `}
+      {modeLabel} ·{' '}
       <span className="font-semibold text-foreground">{paymentAmount}€</span>
     </p>
   )

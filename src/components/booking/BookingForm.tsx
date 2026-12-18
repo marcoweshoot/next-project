@@ -215,7 +215,6 @@ export function BookingForm({ tour, session, onBookingSuccess }: BookingFormProp
           /* Payment Form */
           <StripeCheckoutButton
             amount={finalDepositAmount * 100} // Convert to cents
-            currency="eur"
             tourId={tour.id}
             sessionId={session.id}
             userId={user.id}

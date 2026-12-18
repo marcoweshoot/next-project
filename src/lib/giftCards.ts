@@ -117,16 +117,22 @@ export async function validateGiftCardCode(
   }
 }
 
+const MAX_APPLY_ATTEMPTS = 3
+
 /**
  * Apply gift card to a payment
  * Returns the discount amount in cents
+ *
+ * Con `requireFullCoverage` non scala nulla se il credito non copre tutto `amountToPay`.
  */
 export async function applyGiftCard(
   code: string,
   amountToPay: number, // in cents: quota coperta dalla card, non il residuo pagato con altri metodi
   userId: string | null, // null per gli acquisti guest
   bookingId: string | null,
-  supabase: ReturnType<typeof createClient>
+  supabase: ReturnType<typeof createClient>,
+  options: { requireFullCoverage?: boolean } = {},
+  attempt = 1
 ): Promise<{ success: boolean; discountAmount: number; remainingBalance: number; error?: string }> {
   try {
     // Validate the gift card
@@ -147,8 +153,17 @@ export async function applyGiftCard(
     const discountAmount = Math.min(giftCard.remaining_balance, amountToPay)
     const newRemainingBalance = giftCard.remaining_balance - discountAmount
     
-    // Update gift card balance
-    const { error: updateError } = await (supabase as any)
+    if (options.requireFullCoverage && discountAmount < amountToPay) {
+      return {
+        success: false,
+        discountAmount: 0,
+        remainingBalance: giftCard.remaining_balance,
+        error: 'Il credito della gift card non copre l\'intero importo'
+      }
+    }
+    
+    // Update gift card balance, solo se nel frattempo nessun altro pagamento l'ha modificato
+    const { data: updatedRows, error: updateError } = await (supabase as any)
       .from('gift_cards')
       .update({
         remaining_balance: newRemainingBalance,
@@ -156,8 +171,14 @@ export async function applyGiftCard(
         updated_at: new Date().toISOString()
       })
       .eq('id', (giftCard as any).id)
+      .eq('remaining_balance', giftCard.remaining_balance)
+      .select('id')
     
-    if (updateError) {
+    if (!updateError && !updatedRows?.length && attempt < MAX_APPLY_ATTEMPTS) {
+      return applyGiftCard(code, amountToPay, userId, bookingId, supabase, options, attempt + 1)
+    }
+    
+    if (updateError || !updatedRows?.length) {
       return {
         success: false,
         discountAmount: 0,

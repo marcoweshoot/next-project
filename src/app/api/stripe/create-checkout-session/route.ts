@@ -4,6 +4,11 @@ import Stripe from 'stripe'
 import { getClient } from '@/lib/graphqlClient'
 import { gql } from 'graphql-request'
 import { getSiteUrl } from '@/lib/siteUrl'
+import { createClient } from '@supabase/supabase-js'
+import { createServerClientSupabase } from '@/lib/supabase/server'
+import { validateGiftCardCode } from '@/lib/giftCards'
+import { splitGiftCard } from '@/lib/checkoutAmounts'
+import { CheckoutQuoteError, quoteCheckout } from '@/lib/checkoutQuote'
 
 function formatSessionDate(sessionDate: string | undefined, sessionId: string): string {
   if (!sessionDate) {
@@ -53,40 +58,28 @@ export async function POST(request: NextRequest) {
   try {
     const body = await request.json()
     
+    // `amount` è solo l'importo mostrato all'utente: serve a rilevare prezzi non aggiornati,
+    // mai a decidere quanto addebitare.
     const { 
       amount, 
-      currency = 'eur', 
       tourId, 
       sessionId, 
       userId, 
-      paymentType = 'deposit', 
-      quantity = 1,
+      paymentType: requestedPaymentType = 'deposit', 
+      quantity: requestedQuantity = 1,
       tourTitle,
       tourDestination,
       sessionDate,
       sessionEndDate,
-      sessionPrice,
-      sessionDeposit,
       giftCardCode,
+      promoCode,
       fbc,
       fbp,
       cancelReturnUrl,
     } = body
 
-    // Debug logging
-    console.log('🔍 [CHECKOUT] Received parameters:', {
-      amount,
-      tourId,
-      sessionId,
-      userId,
-      giftCardCode,
-      hasUserId: !!userId,
-      userIdType: typeof userId,
-      userIdLength: userId?.length
-    })
-
     // Validate required fields — userId optional for new tour bookings (guest checkout)
-    const isBalancePayment = paymentType === 'balance'
+    const isBalancePayment = requestedPaymentType === 'balance'
     const effectiveUserId =
       userId && userId !== 'guest' ? userId : 'guest'
 
@@ -102,164 +95,106 @@ export async function POST(request: NextRequest) {
       )
     }
 
-    if (isBalancePayment && (!userId || userId === 'guest')) {
-      return NextResponse.json(
-        { error: 'Balance payments require a logged-in user' },
-        { status: 400 }
-      )
-    }
-
-    // Verifica disponibilità posti in Supabase prima di procedere
-    // I pagamenti di saldo (balance) saltano il check: la prenotazione esiste già e il posto è già conteggiato
-    if (paymentType !== 'balance' && sessionId && quantity) {
-      const { createClient: createSupabaseClient } = await import('@supabase/supabase-js')
-      const supabaseCheck = createSupabaseClient(
-        process.env.NEXT_PUBLIC_SUPABASE_URL!,
-        process.env.SUPABASE_SERVICE_ROLE_KEY!,
-        { auth: { autoRefreshToken: false, persistSession: false } }
-      )
-
-      // Recupera maxPax dalla sessione (via GraphQL) e i posti già prenotati (via Supabase)
-      const [sessionData, bookingsData] = await Promise.allSettled([
-        (async () => {
-          const { gql } = await import('graphql-request')
-          const GET_SESSION_MAX_PAX = gql`
-            query GetSessionMaxPax($id: ID!) {
-              session(id: $id) {
-                id
-                maxPax
-                status
-              }
-            }
-          `
-          const client = getClient()
-          return client.request<{ session: { id: string; maxPax?: number; status?: string } }>(
-            GET_SESSION_MAX_PAX,
-            { id: sessionId }
-          )
-        })(),
-        supabaseCheck
-          .from('bookings')
-          .select('quantity')
-          .eq('session_id', sessionId)
-          .not('status', 'in', '("cancelled","refunded")')
-      ])
-
-      const cmsSession = sessionData.status === 'fulfilled' ? sessionData.value?.session : null
-      const bookings = bookingsData.status === 'fulfilled' ? bookingsData.value?.data : null
-
-      // Blocca se il CMS segna la sessione come sold-out/waitinglist/closed
-      const soldOutStatuses = ['soldout', 'sold_out', 'closed', 'waitinglist', 'waiting_list']
-      if (cmsSession?.status && soldOutStatuses.includes((cmsSession.status).toLowerCase())) {
-        console.warn(`⛔ [CHECKOUT] Session ${sessionId} is marked as sold-out in CMS (status: ${cmsSession.status})`)
+    // Il saldo si legge dalla prenotazione: deve essere quella dell'utente autenticato
+    if (isBalancePayment) {
+      const authSupabase = await createServerClientSupabase()
+      const { data: { user } } = await authSupabase.auth.getUser()
+      if (!user || user.id !== userId) {
         return NextResponse.json(
-          { error: 'Questa sessione non è più disponibile per la prenotazione.' },
-          { status: 409 }
+          { error: 'Accedi al tuo account per pagare il saldo' },
+          { status: 401 }
         )
       }
-
-      // Blocca se i posti in Supabase sono esauriti
-      if (cmsSession?.maxPax != null && bookings) {
-        const totalBooked = bookings.reduce((sum: number, b: any) => sum + (b.quantity ?? 1), 0)
-        const remainingSpots = cmsSession.maxPax - totalBooked
-        if (remainingSpots < quantity) {
-          console.warn(`⛔ [CHECKOUT] Not enough spots for session ${sessionId}: requested ${quantity}, available ${remainingSpots}`)
-          return NextResponse.json(
-            { error: `Posti insufficienti: richiesti ${quantity}, disponibili ${Math.max(0, remainingSpots)}.` },
-            { status: 409 }
-          )
-        }
-      }
     }
 
-    // Handle gift card if provided
-    // Calculate the actual discount that was applied
+    const supabaseAdmin = createClient(
+      process.env.NEXT_PUBLIC_SUPABASE_URL!,
+      process.env.SUPABASE_SERVICE_ROLE_KEY!,
+      { auth: { autoRefreshToken: false, persistSession: false } }
+    )
+
+    // Dovuto calcolato dal server (prezzo da Strapi o saldo da bookings) + disponibilità posti
+    const { paymentType, quantity, sessionPrice, sessionDeposit, grossCents } =
+      await quoteCheckout(supabaseAdmin, {
+        tourId,
+        sessionId,
+        paymentType: requestedPaymentType,
+        quantity: requestedQuantity,
+        userId: isBalancePayment ? userId : undefined,
+        promoCode,
+      })
+
+    // Lo sconto è calcolato dal credito residuo della card, quindi non può superarlo.
+    // Il webhook scala dalla card esattamente metadata.giftCardDiscount.
     let giftCardDiscount = 0
-    let originalAmount = amount
-    
+    let finalAmount = grossCents
+
     if (giftCardCode) {
-      try {
-        // Validate gift card code (read-only operation)
-        // Service role: dopo la migrazione 0006 la chiave pubblica non legge più le gift card
-        const { createAdminSupabase } = await import('@/lib/supabase/admin')
-        const { validateGiftCardCode } = await import('@/lib/giftCards')
-        
-        const validation = await validateGiftCardCode(String(giftCardCode), createAdminSupabase() as any)
-        
-        if (!validation.valid || !validation.giftCard) {
-          return NextResponse.json(
-            { error: validation.error || 'Gift card non valida' },
-            { status: 400 }
-          )
-        }
-        
-        // Calculate the original amount before gift card (need to get this from session price/deposit)
-        // For deposit: original amount is sessionDeposit * quantity
-        // For balance: original amount is (sessionPrice - sessionDeposit) * quantity
-        // For full: original amount is sessionPrice * quantity
-        const sessionPriceValue = sessionPrice ? parseFloat(sessionPrice) : 0
-        const sessionDepositValue = sessionDeposit ? parseFloat(sessionDeposit) : 0
-        
-        if (paymentType === 'deposit' && sessionDepositValue > 0) {
-          originalAmount = sessionDepositValue * 100 * quantity // Convert to cents
-        } else if (paymentType === 'balance') {
-          originalAmount = (sessionPriceValue - sessionDepositValue) * 100 * quantity // Convert to cents
-        } else {
-          originalAmount = sessionPriceValue * 100 * quantity // Convert to cents
-        }
-        
-        // Calculate the discount that was applied
-        giftCardDiscount = Math.round(originalAmount - amount)
-        
-        console.log(`✅ Gift card validated: ${giftCardCode}, original: ${originalAmount}, final: ${amount}, discount: ${giftCardDiscount}`)
-      } catch (error) {
-        console.error('Error validating gift card:', error)
+      const validation = await validateGiftCardCode(String(giftCardCode), supabaseAdmin as any)
+
+      if (!validation.valid || !validation.giftCard) {
         return NextResponse.json(
-          { error: 'Errore nella validazione della gift card' },
+          { error: validation.error || 'Gift card non valida' },
           { status: 400 }
         )
       }
+
+      const split = splitGiftCard(grossCents, validation.giftCard.remaining_balance)
+      giftCardDiscount = split.discountCents
+      finalAmount = split.dueCents
     }
 
     // If amount is 0, we can't create a Stripe session (should use zero-payment API instead)
-    if (amount === 0) {
+    if (finalAmount === 0) {
       return NextResponse.json(
         { 
-          error: 'Amount is zero - use zero-payment API instead',
+          error: "La gift card copre l'intero importo: ricarica la pagina e completa la prenotazione senza pagamento.",
           fullyCovered: true
         },
         { status: 400 }
       )
     }
 
-    // Use the amount as-is (already discounted from frontend)
-    const finalAmount = amount
+    // Le pagine tour sono statiche e possono mostrare un prezzo superato: non si addebita
+    // mai un importo diverso da quello visto, si chiede prima conferma.
+    if (Math.round(Number(amount)) !== finalAmount) {
+      console.warn(`⚠️ [CHECKOUT] Amount mismatch for session ${sessionId}: client ${amount}, server ${finalAmount}`)
+      return NextResponse.json(
+        {
+          error: `L'importo è stato aggiornato: il totale da pagare è ${(finalAmount / 100).toLocaleString('it-IT', { style: 'currency', currency: 'EUR' })}. Premi di nuovo per confermare.`,
+          code: 'AMOUNT_CHANGED',
+          amount: finalAmount,
+        },
+        { status: 409 }
+      )
+    }
 
-    // Note: Data comes from Strapi via the client
     // The webhook will validate the payment and create the booking
-    
+
     // Fetch tour payment recipient from CMS
     const paymentRecipient = await getTourPaymentRecipient(tourId)
     console.log(`💳 [CHECKOUT] Payment recipient for tour ${tourId}: ${paymentRecipient}`)
 
     // Create Stripe Checkout Session with billing address collection
-    // finalAmount is already the total for all people, so we need to divide by quantity for unit_amount
-    const unitAmount = Math.round(finalAmount / quantity)
-    
+    // finalAmount is already the total for all people. Se non è divisibile per il numero di
+    // persone (gift card parziale) si usa una riga unica, altrimenti si perderebbero centesimi.
+    const lineQuantity = finalAmount % quantity === 0 ? quantity : 1
+    const unitAmount = finalAmount / lineQuantity
+
     // Both platform and connected agency accounts have card, Klarna, SEPA, and Link enabled
     const sessionParams: Stripe.Checkout.SessionCreateParams = {
       payment_method_types: ['card', 'klarna', 'sepa_debit', 'link'],
       line_items: [
         {
           price_data: {
-            currency: currency.toLowerCase(),
+            currency: 'eur',
             product_data: {
               name: `${tourTitle || `Tour ${tourId}`}`,
               description: `${formatSessionDate(sessionDate, sessionId)}${quantity > 1 ? ` (${quantity} persone)` : ''}`,
             },
-            unit_amount: unitAmount, // Amount per person in cents
+            unit_amount: unitAmount,
           },
-          quantity: quantity,
+          quantity: lineQuantity,
         },
       ],
       mode: 'payment',
@@ -309,11 +244,11 @@ export async function POST(request: NextRequest) {
         tourDestination: tourDestination || '',
         sessionDate: sessionDate || '',
         sessionEndDate: sessionEndDate || '',
-        sessionPrice: sessionPrice?.toString() || '',
-        sessionDeposit: sessionDeposit?.toString() || '',
+        sessionPrice: sessionPrice.toString(),
+        sessionDeposit: sessionDeposit.toString(),
         giftCardCode: giftCardCode || '',
         giftCardDiscount: giftCardDiscount.toString(),
-        originalAmount: originalAmount.toString(), // Prezzo prima della gift card
+        originalAmount: grossCents.toString(), // Prezzo prima della gift card
         paymentRecipient,
         fbc: fbc || '',
         fbp: fbp || '',
@@ -364,6 +299,9 @@ export async function POST(request: NextRequest) {
     })
 
   } catch (error) {
+    if (error instanceof CheckoutQuoteError) {
+      return NextResponse.json({ error: error.message }, { status: error.status })
+    }
     console.error('Error creating checkout session:', error)
     return NextResponse.json(
       { 

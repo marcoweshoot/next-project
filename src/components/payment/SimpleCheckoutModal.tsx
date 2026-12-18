@@ -19,6 +19,7 @@ import {
 import { createPurchaseEventId, getFbCookies, trackInitiateCheckout } from '@/utils/facebook'
 import { persistCheckoutSelection, loadCheckoutSelection, type CheckoutPaymentType } from '@/utils/checkoutDraft'
 import { trackCheckoutFunnel } from '@/utils/checkoutFunnel'
+import { isDepositAllowed, splitGiftCard, toCents } from '@/lib/checkoutAmounts'
 import { cn } from '@/lib/utils'
 
 interface SimpleCheckoutModalProps {
@@ -62,15 +63,14 @@ export function SimpleCheckoutModal({
 }: SimpleCheckoutModalProps) {
   const [paymentType, setPaymentType] = useState<'deposit' | 'full'>(() => {
     if (isBalancePayment) return 'full'
-    if (!session.deposit || session.deposit === 0 || session.deposit >= session.price || session.deposit < session.price * 0.2) {
-      return 'full'
-    }
-    return 'deposit'
+    return isDepositAllowed(session.price, session.deposit) ? 'deposit' : 'full'
   })
-  const [quantity, setQuantity] = useState(1)
+  const [selectedQuantity, setQuantity] = useState(1)
+  // Per i saldi session.price è già il totale rimanente di tutti i partecipanti
+  const quantity = isBalancePayment ? 1 : selectedQuantity
   const [error, setError] = useState<string | null>(null)
   const [giftCardCode, setGiftCardCode] = useState<string | undefined>(undefined)
-  const [giftCardDiscount, setGiftCardDiscount] = useState<number>(0)
+  const [giftCardBalanceCents, setGiftCardBalanceCents] = useState(0)
   const [currentStep, setCurrentStep] = useState<1 | 2>(initialStep ?? 1)
   const [hasCommitted, setHasCommitted] = useState(false)
   const [giftCardOpen, setGiftCardOpen] = useState(false)
@@ -83,7 +83,7 @@ export function SimpleCheckoutModal({
     setCurrentStep(1)
     setError(null)
     setGiftCardCode(undefined)
-    setGiftCardDiscount(0)
+    setGiftCardBalanceCents(0)
     setHasCommitted(false)
     setGiftCardOpen(false)
   }
@@ -101,12 +101,9 @@ export function SimpleCheckoutModal({
     onClose()
   }
 
-  const handleApplyGiftCard = async (code: string, discount: number) => {
+  const handleApplyGiftCard = async (code: string) => {
     setGiftCardCode(code)
     setError(null)
-
-    const baseAmount = paymentType === 'deposit' ? session.deposit : session.price
-    const totalAmount = baseAmount * quantity
 
     try {
       const response = await fetch('/api/gift-cards/validate', {
@@ -122,9 +119,7 @@ export function SimpleCheckoutModal({
         return
       }
 
-      const giftCardBalanceInEuros = data.giftCard.remaining_balance / 100
-      const actualDiscount = Math.min(giftCardBalanceInEuros, totalAmount)
-      setGiftCardDiscount(actualDiscount)
+      setGiftCardBalanceCents(data.giftCard.remaining_balance)
       setGiftCardOpen(true)
     } catch {
       setError('Errore nella validazione della gift card')
@@ -133,7 +128,7 @@ export function SimpleCheckoutModal({
 
   const handleRemoveGiftCard = () => {
     setGiftCardCode(undefined)
-    setGiftCardDiscount(0)
+    setGiftCardBalanceCents(0)
   }
 
   const handleZeroPayment = async () => {
@@ -156,21 +151,19 @@ export function SimpleCheckoutModal({
           quantity,
           paymentType: isBalancePayment ? 'balance' : paymentType,
           giftCardCode,
-          amount: getPaymentAmount(),
           fbEventId,
           fbc,
           fbp,
           tourTitle: tour.title,
           tourDestination: tour.title,
           sessionDate: session.date,
-          sessionEndDate: tour.endDate,
-          sessionPrice: session.price,
-          sessionDeposit: session.deposit
+          sessionEndDate: tour.endDate
         })
       })
 
       if (!response.ok) {
-        throw new Error('Errore nella creazione della prenotazione')
+        const data = await response.json().catch(() => null)
+        throw new Error(data?.error || 'Errore nella creazione della prenotazione')
       }
 
       let baseAmount: number
@@ -209,8 +202,8 @@ export function SimpleCheckoutModal({
       }
 
       handlePaymentSuccess()
-    } catch {
-      handlePaymentError('Errore nella creazione della prenotazione')
+    } catch (err) {
+      handlePaymentError(err instanceof Error ? err.message : 'Errore nella creazione della prenotazione')
     }
   }
 
@@ -226,25 +219,20 @@ export function SimpleCheckoutModal({
 
   const isUserLoggedIn = Boolean(user?.id && user?.email)
 
-  const getPaymentAmount = () => {
-    const baseAmount = isBalancePayment
-      ? (session.price - session.deposit)
-      : (paymentType === 'deposit' ? session.deposit : session.price)
-
-    const total = baseAmount * quantity
-    return Math.max(0, total - giftCardDiscount)
-  }
+  // Derivato dal credito della card: resta corretto se cambiano quantità o modalità.
+  // Il server ricalcola comunque gli stessi importi.
+  const { discountCents, dueCents } = splitGiftCard(
+    toCents(getCheckoutValue()),
+    giftCardCode ? giftCardBalanceCents : 0
+  )
+  const giftCardDiscount = discountCents / 100
+  const getPaymentAmount = () => dueCents / 100
 
   const getTotalAmount = () => session.price * quantity
   const getDepositAmount = () => session.deposit * quantity
   const getBalanceAmount = () => (session.price - session.deposit) * quantity
 
-  const shouldShowDepositOption = () => {
-    if (!session.deposit || session.deposit === 0) return false
-    if (session.deposit >= session.price) return false
-    if (session.deposit < session.price * 0.2) return false
-    return true
-  }
+  const shouldShowDepositOption = () => isDepositAllowed(session.price, session.deposit)
 
   const getTotalLabel = () => {
     if (isBalancePayment) return 'Saldo da pagare'
@@ -281,6 +269,8 @@ export function SimpleCheckoutModal({
     })
 
     if (initialStep) setCurrentStep(initialStep)
+    // La selezione salvata è quella della prenotazione originale: non vale per il saldo
+    if (isBalancePayment) return
     if (initialQuantity) setQuantity(initialQuantity)
     if (initialPaymentType) setPaymentType(initialPaymentType)
 
@@ -289,17 +279,17 @@ export function SimpleCheckoutModal({
       setQuantity(saved.quantity)
       setPaymentType(saved.paymentType)
     }
-  }, [isOpen, initialStep, initialQuantity, initialPaymentType, tour.id, session.id])
+  }, [isOpen, isBalancePayment, initialStep, initialQuantity, initialPaymentType, tour.id, session.id])
 
   useEffect(() => {
-    if (!isOpen) return
+    if (!isOpen || isBalancePayment) return
     persistCheckoutSelection({
       quantity,
       paymentType,
       tourId: tour.id,
       sessionId: session.id,
     })
-  }, [quantity, paymentType, isOpen, tour.id, session.id])
+  }, [quantity, paymentType, isOpen, isBalancePayment, tour.id, session.id])
 
   const handleStartPayment = () => {
     const totalValue = getCheckoutValue()
@@ -349,11 +339,13 @@ export function SimpleCheckoutModal({
                 availableSpots={session.availableSpots}
               />
 
-              <CheckoutParticipants
-                quantity={quantity}
-                availableSpots={session.availableSpots}
-                onQuantityChange={setQuantity}
-              />
+              {!isBalancePayment && (
+                <CheckoutParticipants
+                  quantity={quantity}
+                  availableSpots={session.availableSpots}
+                  onQuantityChange={setQuantity}
+                />
+              )}
 
               {!isBalancePayment && shouldShowDepositOption() && (
                 <CheckoutPaymentMode
@@ -441,8 +433,7 @@ export function SimpleCheckoutModal({
               ) : (
                 <div className="space-y-2">
                   <StripeCheckoutButton
-                    amount={getPaymentAmount() * 100}
-                    currency={session.currency.toLowerCase()}
+                    amount={dueCents}
                     tourId={tour.id}
                     sessionId={session.id}
                     userId={user?.id}
@@ -452,8 +443,6 @@ export function SimpleCheckoutModal({
                     tourDestination={tour.title}
                     sessionDate={session.date}
                     sessionEndDate={tour.endDate}
-                    sessionPrice={session.price}
-                    sessionDeposit={session.deposit}
                     giftCardCode={giftCardCode}
                     cancelReturnUrl={typeof window !== 'undefined' ? window.location.href.split('?')[0] : undefined}
                     onSuccess={handlePaymentSuccess}

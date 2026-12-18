@@ -8,7 +8,6 @@ import { trackCheckoutFunnel } from '@/utils/checkoutFunnel'
 
 interface StripeCheckoutButtonProps {
   amount: number
-  currency: string
   tourId: string
   sessionId: string
   userId?: string
@@ -18,17 +17,15 @@ interface StripeCheckoutButtonProps {
   tourDestination?: string
   sessionDate?: string
   sessionEndDate?: string
-  sessionPrice?: number
-  sessionDeposit?: number
   giftCardCode?: string
+  promoCode?: string
   cancelReturnUrl?: string
   onSuccess?: () => void
   onError?: (error: string) => void
 }
 
 export function StripeCheckoutButton({
-  amount,
-  currency,
+  amount: displayedAmount,
   tourId,
   sessionId,
   userId,
@@ -38,14 +35,18 @@ export function StripeCheckoutButton({
   tourDestination,
   sessionDate,
   sessionEndDate,
-  sessionPrice,
-  sessionDeposit,
   giftCardCode,
+  promoCode,
   cancelReturnUrl,
   onSuccess,
   onError,
 }: StripeCheckoutButtonProps) {
   const [loading, setLoading] = useState(false)
+  // Importo corretto dal server quando quello mostrato non è aggiornato: il click
+  // successivo lo conferma. Vale solo finché non cambia la selezione (displayedAmount).
+  const [serverAmount, setServerAmount] = useState<{ displayed: number; amount: number } | null>(null)
+  const amount =
+    serverAmount?.displayed === displayedAmount ? serverAmount.amount : Math.round(displayedAmount)
 
   const handleCheckout = async () => {
     setLoading(true)
@@ -61,7 +62,6 @@ export function StripeCheckoutButton({
         },
         body: JSON.stringify({
           amount,
-          currency,
           tourId,
           sessionId,
           userId: userId || 'guest',
@@ -71,16 +71,19 @@ export function StripeCheckoutButton({
           tourDestination,
           sessionDate,
           sessionEndDate,
-          sessionPrice,
-          sessionDeposit,
           giftCardCode,
+          promoCode,
           fbc,
           fbp,
           cancelReturnUrl,
         }),
       })
 
-      const { url, error } = await response.json()
+      const { url, error, code, amount: updatedAmount } = await response.json()
+
+      if (code === 'AMOUNT_CHANGED') {
+        setServerAmount({ displayed: displayedAmount, amount: updatedAmount })
+      }
 
       if (error) {
         trackCheckoutFunnel({

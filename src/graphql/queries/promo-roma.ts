@@ -13,6 +13,9 @@ export const PROMO_FULL_PRICE = 69;
 export const PROMO_PRICE_PER_PERSON = 50;
 export const PROMO_PARTY_SIZE = 2;
 
+/** Inviato al checkout da PromoDateCard: senza, due posti si pagano a prezzo pieno. */
+export const PROMO_ROMA_CODE = 'porta-un-amico-roma';
+
 export const GET_PROMO_ROMA_TOUR = gql`
   query PromoRomaTour($id: ID!) {
     tour(id: $id) {

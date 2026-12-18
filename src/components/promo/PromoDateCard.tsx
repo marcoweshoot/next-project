@@ -10,6 +10,7 @@ import {
   PROMO_FULL_PRICE,
   PROMO_PARTY_SIZE,
   PROMO_PRICE_PER_PERSON,
+  PROMO_ROMA_CODE,
   PROMO_ROMA_TOUR_ID,
 } from '@/graphql/queries/promo-roma'
 
@@ -91,7 +92,6 @@ export function PromoDateCard({ session, bookedSpots, userId }: PromoDateCardPro
         {hasRoomForTwo ? (
           <StripeCheckoutButton
             amount={PROMO_TOTAL * 100}
-            currency="eur"
             tourId={PROMO_ROMA_TOUR_ID}
             sessionId={session.id}
             userId={userId}
@@ -101,10 +101,8 @@ export function PromoDateCard({ session, bookedSpots, userId }: PromoDateCardPro
             tourDestination="Roma"
             sessionDate={session.start}
             sessionEndDate={session.end}
-            // 50 e non 69: il webhook calcola total_amount = sessionPrice * 100 * quantity,
-            // quindi con il prezzo pieno la prenotazione risulterebbe saldata solo in parte.
-            sessionPrice={PROMO_PRICE_PER_PERSON}
-            sessionDeposit={0}
+            // Il prezzo promo lo applica il server (checkoutQuote) riconoscendo questo codice
+            promoCode={PROMO_ROMA_CODE}
             cancelReturnUrl={typeof window !== 'undefined' ? window.location.href.split('?')[0] : undefined}
             onError={setError}
           />
