@@ -180,11 +180,11 @@ export async function POST(request: NextRequest) {
     if (giftCardCode) {
       try {
         // Validate gift card code (read-only operation)
-        const { supabase } = await import('@/integrations/supabase/client')
+        // Service role: dopo la migrazione 0006 la chiave pubblica non legge più le gift card
+        const { createAdminSupabase } = await import('@/lib/supabase/admin')
         const { validateGiftCardCode } = await import('@/lib/giftCards')
         
-        // Use the imported supabase client
-        const validation = await validateGiftCardCode(giftCardCode, supabase as any)
+        const validation = await validateGiftCardCode(String(giftCardCode), createAdminSupabase() as any)
         
         if (!validation.valid || !validation.giftCard) {
           return NextResponse.json(

@@ -7,7 +7,7 @@
 --   1. Eseguire supabase/check-gift-cards-read-access.sql e conservare il risultato.
 --   2. Pubblicare il codice in cui leggono con la service role:
 --        - src/app/api/gift-cards/validate, associate e session/[sessionId]
---        - src/app/api/stripe/create-checkout-session (messa in sicurezza del checkout)
+--        - src/app/api/stripe/create-checkout-session (validazione del codice)
 --      Se uno dei due manca, applicando questa migrazione i codici validi risultano
 --      "non trovati" e chi paga con una gift card resta bloccato.
 --   3. Provare sul sito pubblicato un codice valido nel checkout, fino alla pagina Stripe.
