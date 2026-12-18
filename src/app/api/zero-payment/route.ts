@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createServerClientSupabase } from '@/lib/supabase/server'
-import { applyGiftCard } from '@/lib/giftCards'
+import { applyGiftCard, validateGiftCardCode } from '@/lib/giftCards'
+import { createAdminSupabase } from '@/lib/supabase/admin'
 import { sendEmail, generateBookingConfirmationEmail, generateGiftCardBookingAdminEmail, sendAdminNotification } from '@/lib/email'
 import { sendServerEvent, UserData } from '@/lib/facebook-capi'
 
@@ -38,7 +39,27 @@ export async function POST(request: NextRequest) {
       )
     }
 
-    const supabase = await createServerClientSupabase()
+    // Solo l'utente autenticato può prenotare per sé
+    const authSupabase = await createServerClientSupabase()
+    const { data: { user } } = await authSupabase.auth.getUser()
+    if (!user || user.id !== userId) {
+      return NextResponse.json(
+        { error: 'Accedi al tuo account per completare la prenotazione' },
+        { status: 401 }
+      )
+    }
+
+    // Gli utenti non scrivono più su bookings (migrazione 0005): l'utente è verificato
+    // qui sopra, da qui in poi si legge e si scrive con la service role
+    const supabase = createAdminSupabase()
+
+    // La prenotazione è gratuita solo se la gift card copre davvero l'importo
+    const giftCardCovers = async (amountCents: number): Promise<string | null> => {
+      const { valid, giftCard, error } = await validateGiftCardCode(String(giftCardCode), supabase as any)
+      if (!valid || !giftCard) return error || 'Gift card non valida'
+      if (giftCard.remaining_balance < amountCents) return 'La gift card non copre l\'intero importo'
+      return null
+    }
 
     // Verifica disponibilità posti prima di procedere (solo per nuove prenotazioni, non per saldi)
     if (paymentType !== 'balance' && sessionId && quantity) {
@@ -121,6 +142,13 @@ export async function POST(request: NextRequest) {
 
       console.log('🎁 [ZERO PAYMENT API] Found existing booking:', existingBooking)
 
+      // Il saldo si ricava dalla prenotazione, non dagli importi inviati dal browser
+      const balanceDueCents = Math.max(0, existingBooking.total_amount - (existingBooking.amount_paid || 0))
+      const balanceError = await giftCardCovers(balanceDueCents)
+      if (balanceError) {
+        return NextResponse.json({ error: balanceError }, { status: 400 })
+      }
+
       // Update the existing booking to fully_paid
       const { data: updatedBooking, error: updateError } = await supabase
         .from('bookings')
@@ -161,18 +189,14 @@ export async function POST(request: NextRequest) {
             }
           )
           
-          // Calculate amount to deduct from gift card (the balance amount)
-          const expectedPaidAmount = (sessionPrice || 0) * quantity
-          const totalAmount = (sessionPrice || 0) * quantity
-          const giftCardDeduction = expectedPaidAmount * 100 // Convert to cents
+          // Dalla card si scala solo il saldo che restava da pagare
+          const giftCardDeduction = balanceDueCents
           
           console.log('🎁 [ZERO PAYMENT API] Gift card details for balance payment:', {
             sessionPrice,
             sessionDeposit,
             quantity,
             paymentType,
-            totalAmount,
-            expectedPaidAmount,
             giftCardDeduction
           })
           
@@ -327,14 +351,13 @@ export async function POST(request: NextRequest) {
       ? (sessionDeposit || 0) * quantity 
       : (sessionPrice || 0) * quantity
     
-    // The actual amount being paid (0 if fully covered by gift card)
-    const paidAmount = amount || 0
+    // La gift card copre l'intera quota: quella è l'importo pagato
     
     // IMPORTANT: When using a gift card, we need to track what was "paid" with the gift card
     // This is used for balance calculations (total - amount paid)
     // If payment type is deposit and gift card covers it, amount_paid should be the deposit amount
     // If gift card covered full payment, amount_paid should be the full tour price
-    const amountPaidValue = paidAmount || expectedPaidAmount
+    const amountPaidValue = expectedPaidAmount
     
     // Total amount of the tour (FULL price regardless of payment type or gift card)
     const totalAmount = totalTourAmount
@@ -346,11 +369,15 @@ export async function POST(request: NextRequest) {
       quantity,
       totalTourAmount,
       expectedPaidAmount,
-      paidAmount,
       amountPaidValue,
       totalAmount,
       giftCardCode
     })
+
+    const coverError = await giftCardCovers(Math.round(expectedPaidAmount * 100))
+    if (coverError) {
+      return NextResponse.json({ error: coverError }, { status: 400 })
+    }
 
     // Convert to cents for database storage
     const totalAmountCents = Math.round(totalAmount * 100)
